@@ -1,0 +1,17 @@
+The Amstrad CPC 464's operating system, Locomotive BASIC 1.0 and AMSDOS
+(resources/roms/cpc464.rom and amsdos.rom)
+
+    Copyright 1984 Amstrad Consumer Electronics plc
+    and Locomotive Software Ltd.
+
+These aren't covered by MacCPC's licence, the GPL.
+
+Amstrad has said that it's happy for its ROMs to be given out with emulators,
+as long as the copyright messages in them aren't changed and nobody is
+charged for them (Cliff Lawson of Amstrad, on comp.sys.amstrad.8bit, 1999).
+Locomotive Software, which wrote them, is reported by emulators' authors to
+have agreed too, though its own words are harder to find.
+
+What was said is kept at:
+https://www.github.com/maziac/DeZog/blob/main/documentation/amstrad-rom-permissions.txt
+https://groups.google.com/g/comp.sys.amstrad.8bit/c/m3iyugbp5LI

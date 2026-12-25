@@ -1,0 +1,59 @@
+{
+  "name": "maccpc-debug",
+  "displayName": "MacCPC: Amstrad CPC debugger",
+  "description": "Debug Z80 programs on MacCPC, an Amstrad CPC emulator: breakpoints in your source, stepping forwards and backwards, registers, memory, disassembly and watchpoints.",
+  "version": "0.1.0",
+  "publisher": "AcornPlayground",
+  "license": "GPL-3.0-or-later",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Debuggers"],
+  "keywords": ["amstrad", "cpc", "z80", "assembly", "emulator"],
+  "main": "./extension.js",
+  "activationEvents": ["onDebugResolve:maccpc", "onDebugDynamicConfigurations:maccpc"],
+  "contributes": {
+    "configuration": {
+      "title": "MacCPC",
+      "properties": {
+        "maccpc.server": {
+          "type": "string",
+          "default": "",
+          "description": "Where maccpc-mcp is. Leave it empty to use the one in MacCPC, wherever the app is."
+        }
+      }
+    },
+    "languages": [{ "id": "z80", "aliases": ["Z80 Assembly"], "extensions": [".asm", ".z80"] }],
+    "breakpoints": [{ "language": "asm" }, { "language": "z80" }, { "language": "z80-asm" }, { "language": "z80-macroasm" }, { "language": "asm-collection" }, { "language": "plaintext" }],
+    "debuggers": [
+      {
+        "type": "maccpc",
+        "label": "MacCPC (Amstrad CPC)",
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "What to run: Z80 source (assembled by MacCPC, with its lines and labels), or a BASIC program, binary, tape, disc or snapshot." },
+              "symbols": { "type": "string", "description": "A symbol file to take names from, when the program isn’t source: RASM, sjasmplus, Pasmo, WinAPE or VICE." },
+              "disc": { "type": "string", "description": "A disc or tape to put in with the program." },
+              "stopOnEntry": { "type": "boolean", "default": false, "description": "Stop at the program's first instruction, if it's source." },
+              "window": { "type": "boolean", "default": true, "description": "Run in the MacCPC window. Otherwise on a hidden CPC." }
+            }
+          },
+          "attach": {
+            "properties": {
+              "symbols": { "type": "string", "description": "A symbol file to take names from." },
+              "stopOnEntry": { "type": "boolean", "default": false, "description": "Stop as soon as it's attached." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "maccpc", "request": "launch", "name": "Run on MacCPC", "program": "${workspaceFolder}/main.asm" }
+        ],
+        "configurationSnippets": [
+          { "label": "MacCPC: Run a program", "body": { "type": "maccpc", "request": "launch", "name": "Run on MacCPC", "program": "^\"\\${workspaceFolder}/${1:main.asm}\"" } },
+          { "label": "MacCPC: Run a disc, with symbols", "body": { "type": "maccpc", "request": "launch", "name": "Run the disc on MacCPC", "program": "^\"\\${workspaceFolder}/${1:dist/game.dsk}\"", "symbols": "^\"\\${workspaceFolder}/${2:build/game.sym}\"" } },
+          { "label": "MacCPC: Attach to the CPC in the window", "body": { "type": "maccpc", "request": "attach", "name": "Attach to MacCPC" } }
+        ]
+      }
+    ]
+  }
+}

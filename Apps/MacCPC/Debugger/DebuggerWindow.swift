@@ -1,0 +1,604 @@
+import CPCKit
+import SwiftUI
+
+struct DebuggerWindow: View {
+    @State private var machine = Machine.shared
+    @State private var tab = Lower.memory
+    enum Lower: String, CaseIterable, Identifiable { case memory = "Memory", log = "Log", trace = "Trace", profile = "Profile"; var id: Self { self } }
+    private var d: DebuggerModel { machine.debugger }
+
+    var body: some View {
+        HSplitView {
+            VSplitView {
+                DisassemblyView(d: d).frame(minHeight: 200, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    Picker("Show", selection: $tab) { ForEach(Lower.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().padding(8)
+                    switch tab {
+                    case .memory: MemoryView(d: d)
+                    case .log: LogView(d: d)
+                    case .trace: TraceView(d: d)
+                    case .profile: ProfileView(d: d)
+                    }
+                }
+                .frame(minHeight: 160, idealHeight: 260, maxHeight: .infinity)
+            }
+            .frame(minWidth: 520, maxWidth: .infinity)
+            SidePanel(d: d).frame(minWidth: 300, idealWidth: 330, maxWidth: 460)
+        }
+        .frame(minWidth: 860, minHeight: 560)
+        .navigationTitle("Debugger")
+        .navigationSubtitle(machine.isOn ? machine.stopReason ?? (machine.paused ? "Paused" : "Running") : "The CPC’s off")
+        .toolbar { toolbar }
+        .alert("Debugger", isPresented: Binding(get: { d.error != nil }, set: { if !$0 { d.error = nil } })) { Button("OK") {} } message: { Text(d.error ?? "") }
+        .onAppear { d.watchers += 1; d.refresh(follow: true) }
+        .onDisappear { d.watchers -= 1 }
+        .onChange(of: machine.isOn) { d.refresh(follow: true) }
+        .disabled(!machine.isOn)
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup {
+            Button { d.goBack("reverse_continue") } label: { Label("Reverse", systemImage: "backward.end.fill") }.help("Run backwards to the last breakpoint")
+            Button { d.goBack("back") } label: { Label("Step Back", systemImage: "arrow.uturn.backward") }.help("Back one instruction")
+        }
+        ToolbarItem {
+            Button { machine.togglePause() } label: { Label(machine.paused ? "Continue" : "Pause", systemImage: machine.paused ? "play.fill" : "pause.fill") }
+                .help(machine.paused ? "Continue" : "Pause")
+        }
+        ToolbarItemGroup {
+            Button { d.step("over") } label: { Label("Step Over", systemImage: "arrow.turn.up.right") }.help("Step over calls")
+            Button { d.step("into") } label: { Label("Step Into", systemImage: "arrow.down.to.line") }.help("One instruction")
+            Button { d.step("out") } label: { Label("Step Out", systemImage: "arrow.up.to.line") }.help("Run until this routine returns")
+            Menu {
+                Button("Next Source Line") { d.step("line_over") }
+                Button("Into Source Line") { d.step("line") }
+                Divider()
+                Button("Next Frame") { d.step("frame") }
+                Button("Next Scanline") { d.step("scanline") }
+                Button("Next Interrupt") { d.step("interrupt") }
+                Divider()
+                Button("Next BASIC Statement") { d.step("basic") }.disabled(d.basicLine == 0)
+            } label: { Label("More Steps", systemImage: "forward.frame") }.help("Other ways to step")
+        }
+        ToolbarItem { Button { d.show(d.pc) } label: { Label("Show PC", systemImage: "scope") }.help("Show where it is") }
+        ToolbarItem {
+            Menu {
+                Button("Load Symbols…") { d.loadSymbols() }
+                Button("Forget Symbols") { d.run("clear_symbols") }.disabled(d.symbolCount == 0)
+                Text(d.symbolCount == 0 ? "None loaded" : "\(d.symbolCount) loaded")
+            } label: { Label("Symbols", systemImage: "tag") }
+        }
+        ToolbarItem { Button { Windows.open(.graphics) } label: { Label("Graphics", systemImage: "square.grid.3x3.square") }.help("Look at memory as pictures") }
+    }
+}
+
+/// Scroll wheels, where a view only draws what's in sight.
+struct ScrollCatcher: NSViewRepresentable {
+    let rowHeight: CGFloat
+    let action: (Int) -> Void
+    final class Catcher: NSView {
+        var action: ((Int) -> Void)?
+        var rowHeight: CGFloat = 18
+        private var monitor: Any?
+        private var left: CGFloat = 0
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                guard let self, e.window === window, bounds.contains(convert(e.locationInWindow, from: nil)) else { return e }
+                left -= e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / rowHeight : e.scrollingDeltaY * 3
+                let n = Int(left.rounded(.towardZero))
+                if n != 0 { left -= CGFloat(n); action?(n) }
+                return nil
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ v: Catcher, context: Context) { v.action = action; v.rowHeight = rowHeight }
+}
+
+/// "Go to": an address, symbol or expression.
+private struct GoField: View {
+    let d: DebuggerModel, prompt: String, go: (UInt32) -> Void
+    @State private var text = ""
+    var body: some View {
+        TextField("Go to", text: $text, prompt: Text(prompt)).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).labelsHidden()
+            .onSubmit { if !text.isEmpty { d.go(text, then: go) } }
+    }
+}
+
+// MARK: - Disassembly
+
+private struct DisassemblyView: View {
+    let d: DebuggerModel
+    @State private var selected: UInt32?
+    @State private var patching: DebuggerModel.Line?
+    @State private var patch = ""
+    @FocusState private var focused: Bool
+    private let row = 19.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack { GoField(d: d, prompt: "Go to an address, symbol or expression: &BB5A, TXT_OUTPUT, hl+4") { d.look(at: $0); selected = $0 } }.padding(8)
+            Divider()
+            GeometryReader { g in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(d.lines) { l in
+                        if let f = l.file, let n = l.line {
+                            HStack(spacing: 6) {
+                                Text("\((f as NSString).lastPathComponent):\(n)").foregroundStyle(.tertiary)
+                                Text(d.source(f, n) ?? "").foregroundStyle(.green)
+                            }
+                            .font(.system(size: 11, design: .monospaced)).lineLimit(1).padding(.leading, 34).frame(height: row)
+                        }
+                        if let s = l.symbol { Text(s + ":").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.purple).padding(.leading, 34).frame(height: row).lineLimit(1) }
+                        line(l)
+                    }
+                }
+                .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                .clipped()
+                .background(ScrollCatcher(rowHeight: row) { d.scroll($0) })
+                .onChange(of: g.size.height, initial: true) { d.rows = max(4, Int(g.size.height / row)) }
+            }
+            .focusable().focusEffectDisabled().focused($focused)
+            .onAppear { focused = true }
+            .onMoveCommand { m in
+                if m == .up || m == .down {
+                    guard let i = d.lines.firstIndex(where: { $0.address == selected ?? d.pc }) else { selected = d.lines.first?.address; return }
+                    let to = i + (m == .up ? -1 : 1)
+                    if d.lines.indices.contains(to), to < d.rows - 2 { selected = d.lines[to].address } else { d.scroll(m == .up ? -1 : 1) }
+                }
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .alert("Change the instruction at \(hex4(patching?.address ?? 0))", isPresented: Binding(get: { patching != nil }, set: { if !$0 { patching = nil } })) {
+            TextField("Assembly", text: $patch)
+            Button("Change") { if let p = patching { d.patch(p.address, patch) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It’s changed in memory only. Separate several with semicolons.") }
+    }
+
+    private func line(_ l: DebuggerModel.Line) -> some View {
+        HStack(spacing: 10) {
+            Button { d.toggleBreakpoint(l) } label: {
+                ZStack {
+                    // How much time was spent here, when profiling.
+                    Rectangle().fill(l.cycles > 0 ? Color.orange.opacity(0.12 + 0.55 * log(Double(l.cycles + 1)) / log(Double(d.hottest + 2))) : Color.primary.opacity(0.04))
+                    if l.breakpoint != nil { Circle().fill(l.breakpointEnabled ? Color.red : Color.red.opacity(0.35)).padding(4) }
+                    if l.current { Image(systemName: "arrowtriangle.right.fill").font(.system(size: 10)).foregroundStyle(l.breakpoint == nil ? Color.accentColor : .white) }
+                }
+                .frame(width: 24, height: row).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(l.breakpoint == nil ? "Add breakpoint" : "Remove breakpoint")
+            Text(hex4(l.address)).foregroundStyle(.secondary)
+            Text(l.hex).foregroundStyle(.tertiary).frame(width: 66, alignment: .leading)
+            if let rom = l.rom { Text(rom).font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary).padding(.horizontal, 3).background(.quaternary, in: RoundedRectangle(cornerRadius: 3)) }
+            Text(l.text).fontWeight(l.current ? .bold : .regular).foregroundStyle(colour(l.text))
+            if let n = l.note { Text("; \(n)").foregroundStyle(.teal) }
+            if l.current, d.isHalted { Text("; waiting for an interrupt").foregroundStyle(.orange) }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12, design: .monospaced)).lineLimit(1)
+        .frame(height: row)
+        .background(l.current ? Color.accentColor.opacity(0.2) : selected == l.address ? Color.primary.opacity(0.1) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { patch = l.text; patching = l }
+        .simultaneousGesture(TapGesture().onEnded { selected = l.address; focused = true })
+        .contextMenu {
+            Button("Run to Here") { d.step("to", ["address": l.address]) }
+            Button(l.breakpoint == nil ? "Add Breakpoint" : "Remove Breakpoint") { d.toggleBreakpoint(l) }
+            Button("Continue from Here") { d.setRegister("pc", "\(l.address)") }
+            Divider()
+            if let t = l.target { Button("Go to \(hex4(t))") { d.look(at: t); selected = t } }
+            Button("Show in Memory") { d.memoryTop = l.address & ~15 }
+            Button("Change Instruction…") { patch = l.text; patching = l }
+            Button("Replace with nop") { d.patch(l.address, "nop") }
+            Divider()
+            Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString("\(hex4(l.address))  \(l.hex)  \(l.text)", forType: .string) }
+        }
+    }
+
+    private func colour(_ s: String) -> Color {
+        if s.hasPrefix("nop") { return .secondary }
+        if ["j", "call", "ret", "djnz", "rst"].contains(where: s.hasPrefix) { return .blue }
+        if s.hasPrefix("out") || s.hasPrefix("in ") || s.hasPrefix("halt") { return .red }
+        return .primary
+    }
+}
+
+// MARK: - Memory
+
+private struct MemoryView: View {
+    let d: DebuggerModel
+    @State private var selected: Int?
+    @State private var typed = ""
+    @FocusState private var focused: Bool
+    private let row = 18.0, cell = 22.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                GoField(d: d, prompt: "Go to an address or expression") { d.memoryTop = $0 & ~15; selected = Int($0 & 15) }
+                Menu("Jump") {
+                    ForEach([("BASIC program", UInt32(0x170)), ("Screen", 0xC000), ("Firmware jumpblock", 0xBB00), ("System variables", 0xB100), ("All the RAM", 0x10000), ("Extra memory", 0x20000), ("OS ROM", 0x100000), ("BASIC ROM", 0x104000), ("AMSDOS ROM", 0x120000)], id: \.1) { n, a in Button(n) { d.memoryTop = a } }
+                    Button("Stack") { d.go("sp") { d.memoryTop = $0 & ~15 } }
+                }.fixedSize()
+                if let i = selected {
+                    Button("Watch") { d.run("add_breakpoint", ["kind": "write", "address": d.memoryTop &+ UInt32(i), "length": 1]) }.help("Stop when this byte’s written")
+                }
+            }
+            .padding(.horizontal, 8).padding(.bottom, 8)
+            GeometryReader { g in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(0..<d.memory.count / 16, id: \.self) { r in
+                        HStack(spacing: 0) {
+                            Text(hex4(d.memoryTop &+ UInt32(r * 16))).foregroundStyle(.secondary).frame(width: 56, alignment: .leading)
+                            ForEach(0..<16, id: \.self) { c in
+                                let i = r * 16 + c, b = d.memory[i]
+                                Text(selected == i && !typed.isEmpty ? typed + "_" : String(format: "%02X", b))
+                                    .foregroundStyle(d.memoryChanged.contains(i) ? Color.red : b == 0 ? Color.secondary.opacity(0.6) : .primary)
+                                    .frame(width: cell, height: row)
+                                    .background(selected == i ? Color.accentColor.opacity(0.35) : .clear)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { selected = i; typed = ""; focused = true }
+                                    .padding(.trailing, c % 4 == 3 ? 6 : 0)
+                            }
+                            Text(String(d.memory[(r * 16)..<(r * 16 + 16)].map { (32..<127).contains($0) ? Character(UnicodeScalar($0)) : "·" })).foregroundStyle(.secondary).padding(.leading, 6)
+                        }
+                        .frame(height: row)
+                    }
+                }
+                .font(.system(size: 12, design: .monospaced))
+                .padding(.leading, 10)
+                .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                .clipped()
+                .background(ScrollCatcher(rowHeight: row) { d.memoryTop = d.memoryTop &+ UInt32(bitPattern: Int32($0 * 16)); selected = nil })
+                .onChange(of: g.size.height, initial: true) { d.memoryRows = max(1, Int(g.size.height / row)) }
+            }
+            .focusable().focusEffectDisabled().focused($focused)
+            .onKeyPress(characters: .init(charactersIn: "0123456789abcdefABCDEF")) { k in
+                guard let i = selected else { return .ignored }
+                typed += k.characters.uppercased()
+                if typed.count == 2, let v = UInt8(typed, radix: 16) {
+                    d.write(d.memoryTop &+ UInt32(i), v)
+                    typed = ""
+                    if i + 1 < d.memory.count { selected = i + 1 }
+                }
+                return .handled
+            }
+            .onMoveCommand { m in
+                guard let i = selected else { return }
+                typed = ""
+                let to = i + (m == .left ? -1 : m == .right ? 1 : m == .up ? -16 : 16)
+                if d.memory.indices.contains(to) { selected = to } else { d.memoryTop = d.memoryTop &+ UInt32(bitPattern: to < 0 ? -16 : 16) }
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+}
+
+// MARK: - Logs, trace and profile
+
+private struct LogView: View {
+    let d: DebuggerModel
+    var body: some View {
+        List(d.log) { l in
+            HStack(alignment: .firstTextBaseline) {
+                Text(l.seconds.formatted(.number.precision(.fractionLength(4)))).foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
+                Text(l.text).textSelection(.enabled)
+            }.font(.system(size: 12, design: .monospaced))
+        }
+        .defaultScrollAnchor(.bottom)
+        .overlay { if d.log.isEmpty { ContentUnavailableView("Nothing logged", systemImage: "text.alignleft", description: Text("Give a breakpoint a message, and it’s written here instead of stopping.")) } }
+        .overlay(alignment: .bottomTrailing) { if !d.log.isEmpty { Button("Clear") { d.clearLogs() }.padding(10) } }
+    }
+}
+
+private struct TraceView: View {
+    let d: DebuggerModel
+    var body: some View {
+        VStack(spacing: 0) {
+            Toggle("Record every instruction", isOn: Binding(get: { d.tracing }, set: { d.run("trace", ["on": $0]) })).padding(.bottom, 6)
+            List(d.trace) { t in
+                HStack {
+                    Text(hex4(t.address)).foregroundStyle(.secondary)
+                    Text(t.text).frame(width: 150, alignment: .leading)
+                    Text(t.registers).foregroundStyle(.teal)
+                    Text(t.place).foregroundStyle(.secondary)
+                }.font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                    .onTapGesture(count: 2) { d.show(t.address) }
+            }.defaultScrollAnchor(.bottom)
+        }
+        .onAppear { d.wantsTrace = true; d.refresh() }
+        .onDisappear { d.wantsTrace = false }
+    }
+}
+
+private struct ProfileView: View {
+    let d: DebuggerModel
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Toggle("Count where the time goes", isOn: Binding(get: { d.profiling }, set: { d.run("profile", ["on": $0]) }))
+                Button("Start Again") { d.run("profile", ["clear": true]) }
+            }.padding(.bottom, 6)
+            List(d.profile) { p in
+                HStack {
+                    Text("\(p.percent.formatted(.number.precision(.fractionLength(1))))%").monospacedDigit().frame(width: 54, alignment: .trailing)
+                    GeometryReader { g in RoundedRectangle(cornerRadius: 2).fill(.orange.gradient).frame(width: max(1, g.size.width * p.percent / 100)) }.frame(width: 150, height: 9)
+                    Text(p.name).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                }.onTapGesture(count: 2) { d.show(p.address) }
+            }
+        }
+        .onAppear { d.wantsProfile = true; d.refresh() }
+        .onDisappear { d.wantsProfile = false }
+    }
+}
+
+// MARK: - The side
+
+private struct SidePanel: View {
+    enum Tab: String, CaseIterable, Identifiable { case registers = "CPU", breakpoints = "Breaks", stack = "Stack", hardware = "Hardware"; var id: Self { self } }
+    let d: DebuggerModel
+    @State private var tab = Tab.registers
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Show", selection: $tab) { ForEach(Tab.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden().padding(8)
+            Divider()
+            switch tab {
+            case .registers: RegistersView(d: d)
+            case .breakpoints: BreakpointsView(d: d)
+            case .stack: StackView(d: d)
+            case .hardware: ChipsView(d: d)
+            }
+        }
+    }
+}
+
+private struct RegisterGrid: View {
+    let d: DebuggerModel, title: String, registers: [DebuggerModel.Register]
+    var editable = true
+    @State private var editing: String?
+    @State private var text = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline)
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 2) {
+                ForEach(registers) { r in
+                    HStack(spacing: 6) {
+                        Text(r.name).foregroundStyle(.secondary).frame(width: 46, alignment: .leading).minimumScaleFactor(0.6)
+                        Text(hex4(r.value)).foregroundStyle(r.changed ? Color.red : .primary)
+                    }
+                    .font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                    .help("\(r.value), or \(Int16(truncatingIfNeeded: r.value))")
+                    .onTapGesture(count: 2) { if editable { text = "&" + hex4(r.value); editing = r.name } }
+                    .contextMenu {
+                        Button("Show in Memory") { d.memoryTop = r.value & ~15 }
+                        Button("Show in Disassembly") { d.look(at: r.value) }
+                        if editable { Button("Change…") { text = "&" + hex4(r.value); editing = r.name } }
+                    }
+                }
+            }
+        }
+        .alert("Change \(editing ?? "")", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            TextField("Value", text: $text)
+            Button("Change") { if let e = editing { d.setRegister(e, text) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+private struct RegistersView: View {
+    let d: DebuggerModel
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                RegisterGrid(d: d, title: "Registers", registers: d.main)
+                HStack(spacing: 4) {
+                    Text("Flags").foregroundStyle(.secondary)
+                    Spacer()
+                    ForEach(Array("SZYHXPNC".enumerated()), id: \.offset) { i, f in
+                        let on = d.flags.count == 8 && Array(d.flags)[i] != "·"
+                        Button { if let v = d.main.first?.value { d.setRegister("af", "\(v ^ (0x80 >> UInt32(i)))") } } label: {
+                            Text(String(f)).font(.system(size: 11, weight: .bold, design: .monospaced)).frame(width: 20, height: 20)
+                                .background(on ? Color.accentColor : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(on ? .white : .secondary)
+                        }.buttonStyle(.plain).help(["Sign", "Zero", "Bit 5", "Half carry", "Bit 3", "Parity or overflow", "Subtract", "Carry"][i])
+                    }
+                }
+                RegisterGrid(d: d, title: "The Other Set", registers: d.other)
+                RegisterGrid(d: d, title: "Interrupts", registers: d.interrupts)
+                if d.basicLine > 0 { LabeledContent("BASIC line", value: "\(d.basicLine)") }
+            }.padding(12)
+        }
+    }
+}
+
+private struct StackView: View {
+    let d: DebuggerModel
+    var body: some View {
+        List(d.stack) { f in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(f.name).font(.system(size: 12, weight: f.id == 0 ? .bold : .regular, design: .monospaced))
+                Text([hex4(f.pc), f.called.isEmpty ? "" : "in \(f.called)", f.file.map { "\(($0 as NSString).lastPathComponent):\(f.line ?? 0)" } ?? ""].filter { !$0.isEmpty }.joined(separator: "  ")).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { d.show(f.pc) }
+        }
+    }
+}
+
+private struct BreakpointsView: View {
+    let d: DebuggerModel
+    @State private var editing: DebuggerModel.Breakpoint?
+    @State private var adding = false
+    var body: some View {
+        VStack(spacing: 0) {
+            List(d.breakpoints) { b in
+                HStack(alignment: .top) {
+                    Toggle("On", isOn: Binding(get: { b.enabled }, set: { d.run("update_breakpoint", ["id": b.id, "enabled": $0]) })).labelsHidden()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(b.place).font(.system(size: 12, weight: .medium, design: .monospaced)).lineLimit(2)
+                        Text(details(b)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Text("\(b.hits)").font(.caption.monospacedDigit()).padding(.horizontal, 6).background(.quaternary, in: Capsule()).help("Times it’s been met")
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { editing = b }
+                .contextMenu {
+                    Button("Edit…") { editing = b }
+                    if b.kind == "execute" { Button("Show") { d.show(b.address) } }
+                    Button("Delete", role: .destructive) { d.run("delete_breakpoint", ["id": b.id]) }
+                }
+            }
+            .overlay { if d.breakpoints.isEmpty { ContentUnavailableView("No breakpoints", systemImage: "circle.fill", description: Text("Click beside an instruction, or add one for memory, a port, an interrupt or a line of BASIC.")) } }
+            Divider()
+            HStack {
+                Button("Add…") { adding = true }
+                Spacer()
+                Button("Delete All") { d.run("delete_breakpoint", ["all": true]) }.disabled(d.breakpoints.isEmpty)
+            }.padding(8)
+        }
+        .sheet(isPresented: $adding) { BreakpointSheet(d: d) }
+        .sheet(item: $editing) { BreakpointSheet(d: d, editing: $0) }
+    }
+    private func details(_ b: DebuggerModel.Breakpoint) -> String {
+        var s = [["execute": "When run", "read": "When read", "write": "When written", "access": "When used", "in": "Port read", "out": "Port written", "interrupt": "Interrupt", "basic": "BASIC"][b.kind] ?? b.kind]
+        if !b.condition.isEmpty { s.append("if \(b.condition)") }
+        if !b.log.isEmpty { s.append("logs “\(b.log)”") }
+        if b.ignore > 0 { s.append("skips \(b.ignore)") }
+        return s.joined(separator: " · ")
+    }
+}
+
+private struct BreakpointSheet: View {
+    let d: DebuggerModel
+    var editing: DebuggerModel.Breakpoint?
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind = "execute"
+    @State private var address = ""
+    @State private var length = "1"
+    @State private var condition = ""
+    @State private var log = ""
+    @State private var ignore = 0
+    @State private var mask = "&FF00"
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Form {
+                if editing == nil {
+                    Picker("Stop when", selection: $kind) {
+                        Text("An instruction runs").tag("execute")
+                        Text("Memory’s written").tag("write")
+                        Text("Memory’s read").tag("read")
+                        Text("Memory’s read or written").tag("access")
+                        Text("A port’s written").tag("out")
+                        Text("A port’s read").tag("in")
+                        Text("There’s an interrupt").tag("interrupt")
+                        Text("BASIC gets to a line").tag("basic")
+                    }
+                    if kind == "basic" { TextField("Line", text: $address, prompt: Text("100")) } else if ["execute", "read", "write", "access"].contains(kind) { TextField("Address", text: $address, prompt: Text("An address, symbol or expression")) }
+                    if ["read", "write", "access"].contains(kind) { TextField("Bytes", text: $length) }
+                    if ["in", "out"].contains(kind) {
+                        TextField("Port", text: $address, prompt: Text("&7F00: the Gate Array; &BC00: the CRTC"))
+                        TextField("Bits that matter", text: $mask)
+                    }
+                }
+                TextField("Only if", text: $condition, prompt: Text("a == 3 && [&8000] > 5"))
+                TextField("Log instead of stopping", text: $log, prompt: Text("score is {w[score]}"))
+                Stepper("Skip the first \(ignore)", value: $ignore, in: 0...100_000)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(editing == nil ? "Add" : "Change") { done() }.keyboardShortcut(.defaultAction)
+                    .disabled(editing == nil && kind != "interrupt" && address.isEmpty)
+            }
+        }
+        .formStyle(.grouped).frame(width: 440).padding(.bottom, 14).padding(.trailing, 14)
+        .onAppear { if let e = editing { (condition, log, ignore) = (e.condition, e.log, e.ignore) } }
+    }
+    private func done() {
+        var a: JSON = ["condition": condition, "log": log, "ignore": ignore]
+        if let e = editing { a["id"] = e.id; d.run("update_breakpoint", a) } else {
+            a["kind"] = kind
+            if !address.isEmpty { a["address"] = address }
+            if ["read", "write", "access"].contains(kind) { a["length"] = Int(length) ?? 1 }
+            if ["in", "out"].contains(kind) { a["length"] = mask }
+            d.run("add_breakpoint", a)
+        }
+        dismiss()
+    }
+}
+
+private struct ChipsView: View {
+    let d: DebuggerModel
+
+    var body: some View {
+        let _ = d.hardwareNumber
+        let h = d.hardware, g = h["gateArray"] as? JSON ?? [:], c = h["crtc"] as? JSON ?? [:], p = h["psg"] as? JSON ?? [:], i = h["ppi"] as? JSON ?? [:]
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                group("Gate Array") {
+                    let inks = (g["inks"] as? [JSON] ?? []) + [g["border"] as? JSON ?? [:]]
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 9), spacing: 3) {
+                        ForEach(Array(inks.enumerated()), id: \.offset) { n, k in
+                            let rgb = u32(k["rgb"])
+                            RoundedRectangle(cornerRadius: 3).fill(Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)).frame(height: 22)
+                                .overlay { Text(n == 16 ? "B" : "\(n)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).shadow(color: .black, radius: 1).shadow(color: .black, radius: 1) }
+                                .help("\(n == 16 ? "The border" : "Pen \(n)"): ink \(k["ink"] as? Int ?? 0), \(k["name"] as? String ?? "")")
+                        }
+                    }
+                    row("Mode", "\(g["mode"] ?? 0)")
+                    row("ROMs in", [g["lowerROM"] as? Bool == true ? "OS" : nil, g["upperROM"] as? Bool == true ? "upper \(g["romSelected"] ?? 0)" : nil].compactMap(\.self).joined(separator: ", "))
+                    row("RAM arrangement", "\(g["ramConfiguration"] ?? 0)")
+                    row("Next interrupt", g["interruptWaiting"] as? Bool == true ? "waiting" : "in \(g["linesToInterrupt"] ?? 0) lines")
+                }
+                group("Screen Controller") {
+                    row("Screen at", "&\(hex4(u32(c["screen"])))")
+                    row("Shape", "\(c["bytesAcross"] ?? 0) bytes × \(c["rows"] ?? 0) rows")
+                    row("Scanline", "\(c["scanline"] ?? 0)\(c["vsync"] as? Bool == true ? ", VSYNC" : "")")
+                    ForEach(Array((c["registers"] as? [JSON] ?? []).prefix(16).enumerated()), id: \.offset) { n, r in row("R\(n)  \(r["name"] as? String ?? "")", "\(r["value"] ?? 0)") }
+                }
+                group("Sound") {
+                    let ch = p["channels"] as? [JSON] ?? [], muted = h["mutedChannels"] as? Int ?? 0
+                    Text("Click a channel to silence it.").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        ForEach(Array(ch.enumerated()), id: \.offset) { n, v in
+                            let envelope = v["envelope"] as? Bool == true, level = Double(envelope ? p["envelopeLevel"] as? Int ?? 0 : v["volume"] as? Int ?? 0) / 15, off = muted >> n & 1 != 0
+                            Button { d.run("options", ["mutedChannels": muted ^ 1 << n]) } label: {
+                                VStack(spacing: 3) {
+                                    ZStack(alignment: .bottom) {
+                                        RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                                        RoundedRectangle(cornerRadius: 4).fill(off ? Color.gray : .green).frame(height: 40 * min(1, level))
+                                    }.frame(height: 40)
+                                    Text(["A", "B", "C"][min(n, 2)]).font(.caption.bold()).strikethrough(off).foregroundStyle(off ? .red : .primary)
+                                    Text([v["tone"] as? Bool == true ? "\(Int(v["hertz"] as? Double ?? 0)) Hz" : nil, v["noise"] as? Bool == true ? "noise" : nil].compactMap(\.self).joined(separator: ", ")).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    row("Envelope", "shape \(p["envelopeShape"] ?? 0), period \(p["envelopePeriod"] ?? 0)")
+                    row("Noise", "period \(p["noisePeriod"] ?? 0)")
+                }
+                group("Ports") {
+                    row("PPI", "A \(hex2(i["a"]))  B \(hex2(i["b"]))  C \(hex2(i["c"]))")
+                    row("Keyboard row", "\(i["keyboardRow"] ?? 0)")
+                }
+                group("Tape and Discs") {
+                    let t = h["tape"] as? JSON ?? [:]
+                    row("Tape", t["tape"] as? Bool == true ? "\(t["motor"] as? Bool == true ? "motor on" : "motor off"), \(Int(t["seconds"] as? Double ?? 0)) of \(Int(t["length"] as? Double ?? 0)) s" : "none")
+                    ForEach(Array((h["discs"] as? [JSON] ?? []).enumerated()), id: \.offset) { n, v in row("Drive \(n == 0 ? "A" : "B")", v["disc"] as? Bool == true ? "track \(v["cylinder"] ?? 0)" : "empty") }
+                    row("Disc controller", h["discController"] as? String ?? "")
+                }
+            }.padding(12)
+        }
+        .onAppear { d.wantsHardware = true; d.refresh() }
+        .onDisappear { d.wantsHardware = false }
+    }
+    private func hex2(_ v: Any?) -> String { String(format: "%02X", u32(v)) }
+    private func row(_ k: String, _ v: String) -> some View { HStack { Text(k).foregroundStyle(.secondary); Spacer(); Text(v).monospacedDigit().lineLimit(1) }.font(.callout) }
+    private func group<C: View>(_ t: String, @ViewBuilder _ c: () -> C) -> some View { VStack(alignment: .leading, spacing: 5) { Text(t).font(.headline); c() } }
+}

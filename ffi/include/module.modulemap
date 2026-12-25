@@ -1,0 +1,5 @@
+module CCPC {
+    header "cpc.h"
+    link "cpc"
+    export *
+}
