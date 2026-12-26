@@ -173,14 +173,15 @@ struct MachineCommands: Commands {
             Button("BASIC") { Windows.open(.basic) }.keyboardShortcut("b").disabled(!machine.isOn)
             Button("Graphics") { Windows.open(.graphics) }.keyboardShortcut("d", modifiers: [.command, .shift]).disabled(!machine.isOn)
             Divider()
+            // (Their keys only work in the Debugger’s window. Here they’d be taken from the CPC, which has function keys of its own.)
             Group {
-                Button("Step Over") { machine.debugger.step("over") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF6FunctionKey)!)), modifiers: [])
-                Button("Step Into") { machine.debugger.step("into") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF7FunctionKey)!)), modifiers: [])
-                Button("Step Out") { machine.debugger.step("out") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF8FunctionKey)!)), modifiers: [])
-                Button("Next Frame") { machine.debugger.step("frame") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF9FunctionKey)!)), modifiers: [])
+                Button("Step Over") { machine.debugger.step("over") }
+                Button("Step Into") { machine.debugger.step("into") }
+                Button("Step Out") { machine.debugger.step("out") }
+                Button("Next Frame") { machine.debugger.step("frame") }
                 Divider()
-                Button("Step Back") { machine.debugger.goBack("back") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF7FunctionKey)!)), modifiers: .shift)
-                Button("Run Backwards to Breakpoint") { machine.debugger.goBack("reverse_continue") }.keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF5FunctionKey)!)), modifiers: .shift)
+                Button("Step Back") { machine.debugger.goBack("back") }
+                Button("Run Backwards to Breakpoint") { machine.debugger.goBack("reverse_continue") }
                 Divider()
                 Button("Load Symbols…") { machine.debugger.loadSymbols() }
             }.disabled(!machine.isOn)

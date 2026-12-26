@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds build/MacCPC.app.
+# Builds build/MacCPC.app (or what APP says, inside this folder).
 #
 #   scripts/build-app.sh                  ad-hoc signed, this Mac's architecture
 #   DEV=1 scripts/build-app.sh            for working on it: builds in seconds, runs a little slower
@@ -24,7 +24,7 @@ fi
 swift build -c $CONFIG $ARCHS
 BIN=$(swift build -c $CONFIG $ARCHS --show-bin-path)
 
-APP=build/MacCPC.app
+APP="${APP:-build/MacCPC.app}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN/MacCPC" "$BIN/maccpc-mcp" build/bin/maccpc-cli "$APP/Contents/MacOS/"

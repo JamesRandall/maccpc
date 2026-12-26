@@ -8,7 +8,10 @@ struct ConsoleWindow: View {
     var body: some View {
         ZStack {
             Color.black
+            // (A new one each time it's switched on. SwiftUI keeps a closed window for the next time, but
+            // closing it stops a Metal view's clock for good: the last picture would stay there.)
             ScreenView(machine: machine)
+                .id(machine.timesOn)
                 .opacity(machine.isOn ? 1 : 0)
                 .accessibilityLabel("The CPC’s screen")
             if machine.stopReason != nil || machine.paused { pausedBadge } else if machine.hurrying { hurryBadge }

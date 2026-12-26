@@ -10,7 +10,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var texture: MTLTexture?
     private var shown: UInt64 = .max
     private var shownAt: UInt64 = .max
-    var host: EmulatorHost?
+    /// Whichever machine's on now. (Windows come and go, and so do machines: there's nothing here to go stale.)
+    private var host: EmulatorHost? { Machine.shared.host }
+    private weak var drawn: EmulatorHost?
+    /// How many times the window's been drawn.
+    private(set) var draws = 0
 
     struct Uniforms { var style: UInt32, viewportHeight: Float, lines: Float, pad: Float = 0 }
 
@@ -35,6 +39,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        draws += 1
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let c = queue.makeCommandBuffer() else { return }
         encode(c, pass, view.drawableSize)
         c.present(drawable)
@@ -42,6 +47,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     private func encode(_ c: MTLCommandBuffer, _ pass: MTLRenderPassDescriptor, _ size: CGSize) {
+        let host = self.host
+        if host !== drawn { (drawn, texture) = (host, nil) }
         if let p = host?.published, p.picture.number != shown || p.now != shownAt || texture == nil {
             let f = p.picture
             (shown, shownAt) = (f.number, p.now)
@@ -53,7 +60,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
             f.pixels.withUnsafeBytes { texture?.replace(region: MTLRegionMake2D(0, 0, fw, fh), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: fw * 4) }
         }
-        guard let texture, let e = c.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let e = c.makeRenderCommandEncoder(descriptor: pass) else { return }
+        // (With nothing on, it's still cleared.)
+        guard let texture else { return e.endEncoding() }
         let settings = AppSettings.shared
         let aspect: CGFloat = CGFloat(Picture.width) / CGFloat(Picture.height * 2)
         var w = size.width, h = size.width / aspect

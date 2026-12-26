@@ -62,11 +62,11 @@ struct WelcomeScreen: View {
             TapeArt()
         } actions: {
             if let g = library.recent.first {
-                Button { go { Machine.shared.open(g.url, resume: Machine.shared.hasResume(g.url)) } } label: {
-                    Label("Continue \(g.title)", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
+                Button { go { Machine.shared.open(g.url) } } label: {
+                    Label("Play \(g.title)", systemImage: "play.fill").lineLimit(1).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered).controlSize(.large)
-                .help("Pick up where you left off")
+                .help("The last thing you played, from the start")
             }
             Button { let m = Machine.shared; m.openFile(); if m.isOn { go {} } } label: { Label("Open a Tape or Disc…", systemImage: "recordingtape").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)

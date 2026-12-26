@@ -27,7 +27,7 @@ enum SelfTest {
               let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return check("window \(id.rawValue)", false) }
         v.cacheDisplay(in: v.bounds, to: r)
         // Metal's picture isn't in that, so it's drawn again where it goes.
-        if id == .console, let tv = television(in: v), let i = Machine.shared.renderer?.image(width: Int(tv.bounds.width * 2), height: Int(tv.bounds.height * 2)) {
+        if id == .console, let tv = television(in: v), let i = tv.renderer?.image(width: Int(tv.bounds.width * 2), height: Int(tv.bounds.height * 2)) {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
             var f = tv.convert(tv.safeAreaRect, to: v)
@@ -54,6 +54,64 @@ enum SelfTest {
             try? r.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
         }
         w.close()
+    }
+
+    /// A key, by way of the menus and the window, as from the keyboard.
+    private static func send(_ code: Int, _ character: Int, to id: Windows.ID, down: Bool = true) {
+        guard let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix(id.rawValue) == true && $0.isVisible }) else { return check("there's a window for the key", false, id.rawValue) }
+        if !w.isKeyWindow { w.makeKeyAndOrderFront(nil) }
+        let c = String(UnicodeScalar(UInt32(character))!)
+        if let e = NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: .function, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: UInt16(code)) { NSApp.sendEvent(e) }
+    }
+    private static let functionKeys = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109]
+    /// All that aren't the Mac's own belong to the CPC.
+    private static func functionKeysWork() async {
+        NSApp.activate()
+        Windows.open(.console)
+        await wait(0.5)
+        var lost: [String] = []
+        for (i, code) in functionKeys.enumerated() {
+            send(code, NSF1FunctionKey + i, to: .console)
+            if InputCenter.shared.pressed != Keys([Keys.code("f\((i + 1) % 10)")!]) { lost.append("F\(i + 1)") }
+            send(code, NSF1FunctionKey + i, to: .console, down: false)
+        }
+        check("F1 to F10 are the CPC's", lost.isEmpty && Machine.shared.stopReason == nil, "lost \(lost)")
+        // (macOS adds Start Dictation, for the microphone key.)
+        func plain(_ m: NSMenu) -> [String] { m.items.filter { $0.action != Selector(("startDictation:")) }.flatMap { i in (i.submenu.map(plain) ?? []) + (i.keyEquivalent.isEmpty || !i.keyEquivalentModifierMask.isDisjoint(with: [.command, .function]) ? [] : [i.title]) } }
+        let taken = NSApp.mainMenu.map(plain) ?? []
+        check("no menu takes a key without Command", taken.isEmpty, "\(taken)")
+    }
+
+    /// The screen that's in the window now.
+    private static var television: Renderer? {
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(Windows.ID.console.rawValue) == true && $0.isVisible }?.contentView.flatMap { television(in: $0) }?.renderer
+    }
+    private static func shown() -> Data? { television?.image(width: 330, height: 250)?.dataProvider?.data as Data? }
+    /// (A picture can be asked for even when the window's stopped drawing them.)
+    private static func isDrawing() async -> (ok: Bool, detail: String) {
+        guard let r = television else { return (false, "no screen") }
+        let n = r.draws
+        await wait(1)
+        return (r === television && r.draws - n > 20, "\(r.draws - n) a second")
+    }
+    /// Closing the window and starting something else: it's the new machine that's to be seen.
+    private static func reopens(_ u: URL) async {
+        let m = Machine.shared
+        for turn in 1...3 {
+            m.open(u)
+            await wait(4)
+            let a = shown()
+            m.type("X"); await wait(0.5)
+            m.reset(); await wait(0.6)
+            let d = await isDrawing()
+            check("the window's drawn, opening \(turn)", d.ok, d.detail)
+            check("with what's running, opening \(turn)", a != nil && shown() != a)
+            NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(Windows.ID.console.rawValue) == true && $0.isVisible }?.performClose(nil)
+            check("closing the window switches off", await until(3) { !m.isOn })
+            await wait(0.5)
+        }
+        let states = (try? FileManager.default.subpathsOfDirectory(atPath: AppSettings.folder("States").path)) ?? []
+        check("nothing's saved unasked", !states.contains { $0.contains("Resume") }, "\(states)")
     }
 
     static func start() {
@@ -90,6 +148,8 @@ enum SelfTest {
         check("types and runs a program", await until(8) { screen().contains("done") }, screen().suffix(80).description)
         check("prints", await until(2) { PrintCentre.shared.pages.text(page: 0).contains("Printed by a CPC") }, PrintCentre.shared.pages.text(page: 0))
         for w in [Windows.ID.basic, .printer] { Windows.open(w); await wait(1.2); shoot(w) }
+
+        await functionKeysWork()
 
         // A tape of its own.
         m.deck("record")
@@ -164,7 +224,9 @@ enum SelfTest {
         await wait(0.5)
         check("the debugger has code and source", d.lines.count > 10 && d.lines.contains { $0.file != nil }, "\(d.lines.count) lines")
         let pc = d.pc
-        d.step("into")
+        Windows.open(.debugger)
+        await wait(0.7)
+        send(98, NSF7FunctionKey, to: .debugger)
         check("steps", await until(2) { m.paused && d.pc != pc }, hex4(d.pc))
         await wait(0.3)
         d.goBack("back")
@@ -195,6 +257,6 @@ enum SelfTest {
         m.toggleSpeed(); await wait(0.5); m.toggleSpeed()
         m.switchOff()
         check("switches off", !m.isOn)
-        check("resumes where it was", m.hasResume(tape))
+        await reopens(demo)
     }
 }

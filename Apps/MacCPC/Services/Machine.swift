@@ -19,7 +19,8 @@ final class Machine {
     }
 
     @ObservationIgnored private(set) var host: EmulatorHost?
-    @ObservationIgnored var renderer: Renderer?
+    /// How many times it's been switched on.
+    private(set) var timesOn = 0
     private(set) var isOn = false
     /// What was last started.
     private(set) var program: URL?
@@ -70,10 +71,10 @@ final class Machine {
             h.setFastTape(s.fastTape)
             host = h
             isOn = true
+            timesOn += 1
             paused = false
             stopReason = nil
             applyVolume()
-            renderer?.host = h
             InputCenter.shared.attach(h)
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { Machine.shared.tick() } }
             AppAgent.shared.start()
@@ -84,15 +85,13 @@ final class Machine {
         }
     }
 
-    /// The window's closed: remembers where the game was, and switches off.
+    /// The window's closed. (What it was doing is lost, as on a CPC: states are only saved when asked.)
     func switchOff() {
         guard let h = host else { return }
-        saveResume()
         if recording != nil { toggleRecording() }
         h.shutDown()
         timer?.invalidate()
         host = nil
-        renderer?.host = nil
         InputCenter.shared.attach(nil)
         (isOn, program, tape, discs, stopReason, notice, lights) = (false, nil, nil, [nil, nil], nil, nil, [])
     }
@@ -138,12 +137,11 @@ final class Machine {
     // MARK: Tapes, discs and programs
 
     /// Opens a file, as a double-click or a drop does.
-    func open(_ u: URL, resume: Bool = false) {
+    func open(_ u: URL) {
         Windows.open(.console)
         self.do {
             if u.pathExtension.lowercased() == Self.stateType { try loadState(u); return }
             _ = try start(u)
-            if resume, let r = resumeURL, FileManager.default.fileExists(atPath: r.path) { try loadState(r); say("Picked up where you left off") }
         }
     }
 
@@ -166,7 +164,6 @@ final class Machine {
     func start(_ u: URL, run: Bool = true, drive: Int = 0, more: [String: Any] = [:]) throws -> Any {
         let e = u.pathExtension.lowercased()
         guard e != Self.stateType else { try loadState(u); return ["kind": "state", "name": u.lastPathComponent] }
-        if run { saveResume() }
         guard let h = switchOn() else { throw CPCError(error ?? "The CPC couldn’t start.") }
         let file = workingFile(u)
         let from = file != u && FileManager.default.fileExists(atPath: file.path) ? file : u
@@ -326,17 +323,6 @@ final class Machine {
 
     private static func key(_ u: URL?) -> String { u?.deletingPathExtension().lastPathComponent ?? "BASIC" }
     private func stateFolder(_ key: String) -> URL { AppSettings.folder("States/\(key)") }
-    private var resumeURL: URL? { program.map { Self.resumeURL($0) } }
-    private static func resumeURL(_ u: URL) -> URL { AppSettings.folder.appendingPathComponent("States/\(key(u))/Resume.\(stateType)") }
-    func hasResume(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: Self.resumeURL(u).path) }
-
-    private func saveResume() {
-        guard let h = host, let p = program, h.published.now > UInt64(CPC.hz * 15) else { return }
-        _ = stateFolder(Self.key(p))
-        try? saveState(Self.resumeURL(p))
-        _ = h
-    }
-
     private func saveState(_ u: URL) throws {
         guard let h = host else { return }
         let state = try h.ask { $0.saveState() }

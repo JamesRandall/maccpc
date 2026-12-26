@@ -125,13 +125,11 @@ struct GameLibraryView: View {
     }
 
     private func tile(_ g: Game) -> some View {
-        let resumes = Machine.shared.hasResume(g.url)
-        return GameTile(title: g.title, detail: g.exists ? g.kindName : "Its file has moved", badge: resumes ? "play.fill" : nil, dim: !g.exists) {
+        return GameTile(title: g.title, detail: g.exists ? g.kindName : "Its file has moved", badge: nil, dim: !g.exists) {
             CoverView(game: g)
-        } action: { if g.exists { Machine.shared.open(g.url, resume: resumes) } }
+        } action: { if g.exists { Machine.shared.open(g.url) } }
         .contextMenu {
-            if resumes { Button("Continue") { Machine.shared.open(g.url, resume: true) } }
-            Button("Play from the Start") { Machine.shared.open(g.url) }.disabled(!g.exists)
+            Button("Play") { Machine.shared.open(g.url) }.disabled(!g.exists)
             Divider()
             Button("Rename…") { newName = g.title; renaming = g }
             Button("Choose Cover…") { chooseCover(g) }
@@ -276,7 +274,7 @@ private struct ClassicSheet: View {
                     Spacer()
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                     if let mine {
-                        Button("Play") { dismiss(); Machine.shared.open(mine.url, resume: Machine.shared.hasResume(mine.url)) }.keyboardShortcut(.defaultAction)
+                        Button("Play") { dismiss(); Machine.shared.open(mine.url) }.keyboardShortcut(.defaultAction)
                     } else {
                         Button("Add My Copy…") { dismiss(); add() }.keyboardShortcut(.defaultAction)
                     }

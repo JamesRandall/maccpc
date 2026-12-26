@@ -7,7 +7,7 @@ An Amstrad CPC 464 for your Mac: a native app in Swift, around an emulator in Ru
 - **The machine.** Z80, Gate Array, CRTC (types 0, 1 and 2), AY sound chip, PPI and tape deck, timed to the microsecond. Plug in the DDI-1 disc interface with two drives, up to 512K more memory, a printer, and ROMs of your own.
 - **Tapes, discs and the rest.** CDT, TZX, CSW, WAV, DSK, SNA, BASIC as text or tokens, binaries, and Z80 source, or a ZIP of one. They start themselves, and tapes load in seconds. Record to new tapes; what's saved to a disc goes into its file.
 - **The Game Library.** Your own games, five programs written for MacCPC, and a list of 25 classics to look out. No commercial games are included.
-- **Rewind**, save states, screenshots and movies. Every game picks up where you left it.
+- **Rewind**, save states, screenshots and movies.
 - **The debugger.** Goes forwards and backwards, through Z80, your source or BASIC. Breakpoints on code, memory, ports, interrupts and BASIC lines, with conditions and log messages; a profiler and a trace; the hardware's insides; a graphics finder.
 - **BASIC.** Edit the program in the CPC in a Mac window, and watch its variables.
 - **Agents and editors.** An MCP server and a debug adapter, for the CPC in the window or a hidden one.

@@ -15,12 +15,11 @@ struct ScreenView: NSViewRepresentable {
         if let d = v.device, let r = Renderer(device: d, format: v.colorPixelFormat) {
             v.renderer = r
             v.delegate = r
-            machine.renderer = r
         }
         v.registerForDraggedTypes([.fileURL])
         return v
     }
-    func updateNSView(_ v: ScreenMTKView, context: Context) { v.renderer?.host = machine.host }
+    func updateNSView(_ v: ScreenMTKView, context: Context) {}
 }
 
 final class ScreenMTKView: MTKView {
