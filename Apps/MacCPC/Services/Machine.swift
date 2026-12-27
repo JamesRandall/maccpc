@@ -170,8 +170,11 @@ final class Machine {
         let locked = from == u && !FileManager.default.isReadableFile(atPath: u.path)
         if locked { throw CPCError("“\(u.lastPathComponent)” can’t be read.") }
         let a = more.merging(["path": from.path, "start": run, "drive": drive]) { x, _ in x }
+        // (An editor has its breakpoints to set first, so it's paused before it can run at all.)
+        let held = more["paused"] as? Bool ?? false
         let r = try h.ask { s -> [String: Any] in
             let r = try s.command("open", a) as? [String: Any] ?? [:]
+            if held { h.isPaused = true }
             if r["kind"] as? String == "disc" { h.setDiscFile(drive, file) }
             return r
         }
@@ -190,7 +193,7 @@ final class Machine {
         if run {
             program = u
             GameLibrary.shared.played(u, kind: r["kind"] as? String ?? "")
-            self.resume()
+            if held { sync() } else { self.resume() }
         }
         AppSettings.shared.remember(u)
         NSDocumentController.shared.noteNewRecentDocumentURL(u)

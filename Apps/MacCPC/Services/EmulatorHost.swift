@@ -173,7 +173,9 @@ final class EmulatorHost: @unchecked Sendable {
             if want.rows[2] & shift != 0, pressed.rows[2] & shift == 0 { pressed.rows[2] |= shift } else { pressed = want }
             s.input(pressed)
 
-            if s.now < last { last = s.now }
+            // (A state that's been loaded, or a rewind, is a jump: not time to be waited for.)
+            measured.cycles = measured.cycles &+ (s.now &- last)
+            last = s.now
             let before = s.now
             var budget = CPC.frameCycles
             if let run { budget = min(budget, run.end > before ? run.end - before : 1) }

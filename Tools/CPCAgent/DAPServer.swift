@@ -277,7 +277,8 @@ public final class DAPServer: @unchecked Sendable {
     private func open() throws {
         guard let program else { return }
         stopsItself = stopOnEntry && ["asm", "z80", "s"].contains((program as NSString).pathExtension.lowercased())
-        _ = try machine.open(program, ["stopAtStart": stopsItself])
+        // Paused where it begins, or in the app's window it'd be off before its breakpoints were set.
+        _ = try machine.open(program, ["stopAtStart": stopsItself, "paused": true])
         try? machine.setRunning(false)
         printed = 0
     }
