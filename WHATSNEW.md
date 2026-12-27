@@ -1,3 +1,10 @@
+## 0.1.1 — December 2026
+
+- Loading a saved state from later on no longer freezes the window.
+- An AI agent, or an editor, that goes before it’s been answered no longer ends the app.
+- Debugging a program from VS Code in the app’s window now stops at breakpoints right at its beginning, instead of running past them.
+- In the debugger, F7 always steps forwards and ⇧F7 always steps back. macOS could take one for the other.
+
 ## 0.1 — December 2026
 
 - The Amstrad CPC 464: its Z80, Gate Array, screen, sound chip and tape deck, timed to the microsecond, with Locomotive BASIC and, if you like, a disc drive or two and up to 512K more memory.
