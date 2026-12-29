@@ -59,8 +59,6 @@ MACCPC_SELFTEST=/tmp/test build/MacCPC.app/Contents/MacOS/MacCPC    # results.tx
 
 The Z80 passes ZEXALL and, with `SST_DIR` set to a copy of [SingleStepTests' Z80 tests](https://github.com/SingleStepTests/z80), all 1,604,000 of those.
 
-Commercial games and demos haven't been tested, as none were to hand. That goes above all for protected tape loaders and discs, and for demos that depend on the CRTC's finer quirks.
-
 ## Licence
 
 GPL 3, for everything but the ROMs. The CPC's firmware, BASIC and AMSDOS are © 1984 Amstrad Consumer Electronics plc and Locomotive Software Ltd: see [Licences/CPC ROMs.txt](Licences/CPC%20ROMs.txt) before giving the app out.
