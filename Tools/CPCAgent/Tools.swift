@@ -77,7 +77,7 @@ public final class CPCTools: ToolProvider {
         return textResult(String(decoding: d, as: UTF8.self))
     }
 
-    func command(_ name: String, _ a: Args = [:]) throws -> Any { try machine.use { try $0.command(name, a) } }
+    func command(_ name: String, _ a: Args = [:]) throws -> Any { try machine.command(name, a) }
 
     /// Where it is now, in a line or two.
     func place(_ why: [String: Any]?) throws -> [String: Any] {

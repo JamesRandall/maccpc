@@ -177,10 +177,11 @@ final class Machine {
         let from = file != u && FileManager.default.fileExists(atPath: file.path) ? file : u
         let locked = from == u && !FileManager.default.isReadableFile(atPath: u.path)
         if locked { throw CPCError("“\(u.lastPathComponent)” can’t be read.") }
-        let a = more.merging(["path": from.path, "start": run, "drive": drive]) { x, _ in x }
+        let a = more.merging(["path": from.path, "start": run, "drive": drive]) { _, y in y }
         // (An editor has its breakpoints to set first, so it's paused before it can run at all.)
         let held = more["paused"] as? Bool ?? false
         let r = try h.ask { s -> [String: Any] in
+            h.keep(s, drive)
             let r = try s.command("open", a) as? [String: Any] ?? [:]
             if held { h.isPaused = true }
             if r["kind"] as? String == "disc" { h.setDiscFile(drive, file) }
@@ -246,10 +247,15 @@ final class Machine {
         }
     }
 
+    /// An agent's taken these out, or put something else in.
+    func forget(_ gone: [Int]) {
+        for d in gone { discs[d] = nil }
+        mediaNumber += 1
+    }
     func ejectDisc(_ drive: Int) {
         guard let h = host else { return }
         self.do {
-            _ = try h.ask { s in _ = try s.command("disc", ["drive": drive, "do": "eject"]); h.setDiscFile(drive, nil) }
+            _ = try h.ask { s in h.keep(s, drive); _ = try s.command("disc", ["drive": drive, "do": "eject"]); h.setDiscFile(drive, nil) }
             discs[drive] = nil
             mediaNumber += 1
         }
