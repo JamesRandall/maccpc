@@ -1,7 +1,6 @@
 import CPCKit
 import SwiftUI
 
-typealias JSON = [String: Any]
 
 /// The tape deck: the CPC 464's own, with a counter and what's on the tape.
 struct TapeWindow: View {

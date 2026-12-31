@@ -1,7 +1,7 @@
-import Foundation
 import CPCAgent
 import CPCKit
-import SwiftUI
+import Foundation
+import Observation
 
 /// What agents have done here.
 @MainActor @Observable

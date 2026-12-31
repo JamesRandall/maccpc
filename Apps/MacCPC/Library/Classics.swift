@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// MacCPC's Top 25: what to look out in the loft. It's a guide, not a
 /// shop: each lights up when your own copy of it is in the library.

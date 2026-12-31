@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The files MacCPC opens, for the desktop's file manager. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-maccpc-state">
+    <comment>MacCPC save state</comment>
+    <generic-icon name="application-x-generic"/>
+    <glob pattern="*.maccpcstate"/>
+  </mime-type>
+  <mime-type type="application/x-maccpc-tape">
+    <comment>Tape image</comment>
+    <generic-icon name="media-tape"/>
+    <glob pattern="*.cdt"/>
+    <glob pattern="*.tzx"/>
+    <glob pattern="*.csw"/>
+  </mime-type>
+  <mime-type type="application/x-maccpc-disc">
+    <comment>CPC disc image</comment>
+    <generic-icon name="media-floppy"/>
+    <glob pattern="*.dsk"/>
+    <glob pattern="*.edsk"/>
+  </mime-type>
+  <mime-type type="application/x-maccpc-snapshot">
+    <comment>CPC snapshot</comment>
+    <generic-icon name="application-x-generic"/>
+    <glob pattern="*.sna"/>
+  </mime-type>
+  <mime-type type="text/x-z80-source">
+    <comment>Z80 source</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.z80"/>
+  </mime-type>
+</mime-info>

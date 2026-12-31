@@ -1,0 +1,5 @@
+Description: Amstrad CPC 464 emulator
+ MacCPC emulates the Amstrad CPC 464, with its tape deck, or with a disc
+ drive, more memory, a printer and ROMs plugged in. It has a game library,
+ save states and rewind, a BASIC editor, a debugger that steps backwards,
+ and an MCP server for AI agents (maccpc-mcp).
